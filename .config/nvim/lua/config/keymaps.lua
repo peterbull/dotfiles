@@ -133,6 +133,22 @@ vim.keymap.set('n', '<leader>hh', function()
   require('config.helpme').show_history()
 end, {})
 
+vim.keymap.set('n', '<leader>ha', function()
+  require('config.decoherence').ask()
+end, { desc = 'Ask Decoherence about the cursor' })
+
+vim.keymap.set('x', '<leader>ha', function()
+  require('config.decoherence').ask_visual()
+end, { desc = 'Ask Decoherence about the selection' })
+
+vim.keymap.set('n', '<leader>hc', function()
+  require('config.decoherence').chat()
+end, { desc = 'Open the Decoherence discussion' })
+
+vim.keymap.set('n', '<leader>hp', function()
+  require('config.decoherence').pick_thread()
+end, { desc = 'Pick the Decoherence discussion thread' })
+
 vim.keymap.set('v', ':s', ':s/\\%V', { desc = 'Substitute strictly inside visual selection' })
 
 -- Open the current HTML buffer in the system default app (i.e. the browser).
