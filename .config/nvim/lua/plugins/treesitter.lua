@@ -62,6 +62,7 @@ return {
       reef = { 'src/parser.c' },
       mustache = { 'src/parser.c', 'src/scanner.c' },
       bend2 = { 'src/parser.c', 'src/scanner.c' },
+      apl = { 'src/parser.c' },
     }
     local function register_parsers()
       local parsers = require 'nvim-treesitter.parsers'

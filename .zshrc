@@ -643,3 +643,7 @@ fi
 if [[ -r "$HOME/.zshrc.local" ]]; then
   source "$HOME/.zshrc.local"
 fi
+
+
+# Added by Antigravity CLI installer
+export PATH="/Users/peterbull/.local/bin:$PATH"

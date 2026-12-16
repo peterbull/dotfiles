@@ -1,4 +1,4 @@
-local jupyter_dir = vim.fn.expand '~/peter-projects/nvim-jupyter'
+local jupyter_dir = vim.env.NVIM_JUPYTER_DIR or vim.fn.expand '~/peter-projects/nvim-jupyter'
 
 return {
   {
@@ -10,6 +10,7 @@ return {
     config = function()
       require('jupyter').setup {
         images = true,
+        apl_keymap = true,
         keymaps = {
           D = 'DeleteCell',
           d = 'Explore',

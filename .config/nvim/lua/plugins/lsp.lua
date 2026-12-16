@@ -144,6 +144,11 @@ return {
 
         local client = vim.lsp.get_client_by_id(event.data.client_id)
 
+        if client and client:supports_method(vim.lsp.protocol.Methods.textDocument_hover, event.buf) then
+          -- Built-in ftplugin/ruby.vim sets keywordprg=ri, which suppresses Neovim's default K hover map.
+          map('K', vim.lsp.buf.hover, 'Hover')
+        end
+
         if client and client:supports_method(vim.lsp.protocol.Methods.textDocument_inlayHint, event.buf) then
           vim.lsp.inlay_hint.enable(false, { bufnr = event.buf })
           map('<leader>th', function()
@@ -342,12 +347,19 @@ return {
         },
       },
     })
+    local sorbet = require 'config.sorbet'
+
     vim.lsp.config('ruby_lsp', {
       cmd = function(dispatchers, config)
         -- Mason's executable can retain the Ruby version used when it was installed.
+        local env = sorbet.clean_mise_env(config.cmd_env)
+        -- When Sorbet only checks a subset of the repo, let Ruby LSP keep full hover and navigation elsewhere.
+        if sorbet.is_scoped(config.root_dir) then
+          env.RUBY_LSP_BYPASS_TYPECHECKER = '1'
+        end
         return vim.lsp.rpc.start({ 'mise', 'exec', '--', 'ruby', '-e', "load Gem.bin_path('ruby-lsp', 'ruby-lsp')" }, dispatchers, {
           cwd = config.root_dir,
-          env = config.cmd_env,
+          env = env,
         })
       end,
       filetypes = { 'ruby', 'eruby', 'erb' },
@@ -394,8 +406,6 @@ return {
     })
 
     -- Capture uses local tooling; other projects opt in through sorbet/config.
-    local sorbet = require 'config.sorbet'
-
     vim.lsp.config('sorbet', {
       cmd = sorbet.cmd,
       cmd_env = { SRB_SKIP_GEM_RBIS = '1' },
@@ -403,9 +413,6 @@ return {
       root_dir = sorbet.root_dir,
       workspace_required = true,
       capabilities = vim.tbl_deep_extend('force', {}, capabilities),
-      on_attach = function(_, bufnr)
-        vim.keymap.set('n', 'K', vim.lsp.buf.hover, { buffer = bufnr, desc = 'Sorbet hover' })
-      end,
     })
 
     vim.lsp.enable 'ruby_lsp'

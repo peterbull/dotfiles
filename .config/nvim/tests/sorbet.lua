@@ -48,15 +48,27 @@ expect_root(vim.fn.bufadd(root .. '/app/classes/live_conversation_capture/missin
 
 vim.fn.writefile({ '--parser=prism' }, root .. '/sorbet/config')
 expect_root(unrelated, root)
+assert(not sorbet.is_scoped(root), 'expected config without inputs to be unscoped')
 
 vim.fn.writefile({ '--dir=.' }, root .. '/sorbet/config')
 expect_root(unrelated, root)
+assert(not sorbet.is_scoped(root), 'expected --dir=. config to be unscoped')
 
 vim.fn.writefile({ '--dir=app/classes/live_conversation_capture' }, root .. '/sorbet/config')
 expect_root(capture, root)
 expect_root(unrelated, nil)
+assert(sorbet.is_scoped(root), 'expected subdirectory config to be scoped')
 
 vim.fn.writefile({ '--file=' .. root .. '/app/classes/live_conversation_capture.rb' }, root .. '/sorbet/config')
 expect_root(coordinator, root)
 expect_root(capture, nil)
-print 'PASS Sorbet attachment follows configured inputs and excludes revision buffers'
+assert(sorbet.is_scoped(root), 'expected explicit file config to be scoped')
+
+local mason_bin = vim.fn.stdpath 'data' .. '/mason/bin'
+local original_env = { SRB_SKIP_GEM_RBIS = '1' }
+local cleaned = sorbet.clean_mise_env(original_env, mason_bin .. ':/opt/ruby/bin:' .. mason_bin .. '/:/usr/bin')
+assert(cleaned.PATH == '/opt/ruby/bin:/usr/bin', 'unexpected cleaned PATH: ' .. tostring(cleaned.PATH))
+assert(cleaned.SRB_SKIP_GEM_RBIS == '1', 'expected caller env entries to be preserved')
+assert(original_env.PATH == nil, 'expected caller env table not to be mutated')
+
+print 'PASS Sorbet attachment, scope detection, and mise PATH hygiene'

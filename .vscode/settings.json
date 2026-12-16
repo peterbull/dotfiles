@@ -1051,7 +1051,6 @@
         "editor.suggest.insertMode": "replace",
     },
     "C_Cpp.clang_format_fallbackStyle": "{ BasedOnStyle: Google, IndentWidth: 4, ColumnLimit: 0}",
-    "workbench.colorTheme": "One Dark Pro Flat",
     "cmake.pinnedCommands": [
         "workbench.action.tasks.configureTaskRunner",
         "workbench.action.tasks.runTask"

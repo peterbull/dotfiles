@@ -6,18 +6,11 @@ M.config = {
   bin = 'decoherence',
   context_lines = 40,
   transcript_turns = 8,
+  refresh_interval = 2000,
   state_file = vim.fn.stdpath 'data' .. '/decoherence_thread.json',
 }
 
 local TAG = '[nvim]'
-
--- Sent with every message so the agent keeps the reply format after compaction or a provider
--- switch.
-local INSTRUCTIONS = TAG
-  .. ' Neovim discussion: I am reading code in my editor and your reply shows in a small floating window.'
-  .. ' Answer the question directly in at most 8 short lines of plain prose: no headings, tables or preamble;'
-  .. ' a short code snippet only when it is the answer. Use read-only tools (read, rg, git log/blame/show) as needed;'
-  .. ' do not edit files unless I ask. Follow-ups continue this discussion.'
 
 ---@class DecoherenceThread
 ---@field id string
@@ -46,6 +39,8 @@ local state = {
   turns = {},
   ---@type vim.SystemObj|nil
   job = nil,
+  transcript_request = nil,
+  transcript_error = nil,
   ui = nil,
 }
 
@@ -83,7 +78,7 @@ end
 ---@param callback fun(value: any|nil, err: string|nil)
 local function call_json(args, callback)
   local cmd = vim.list_extend({ M.config.bin }, args)
-  local ok, err = pcall(vim.system, cmd, { text = true }, function(obj)
+  local ok, err = pcall(vim.system, cmd, { text = true, timeout = 10000 }, function(obj)
     vim.schedule(function()
       if obj.code ~= 0 then
         callback(nil, vim.trim(obj.stderr ~= '' and obj.stderr or ('exit ' .. obj.code)))
@@ -101,8 +96,6 @@ local function call_json(args, callback)
     callback(nil, tostring(err))
   end
 end
-
--- Context capture -----------------------------------------------------------------------------
 
 ---@param bufnr integer
 ---@param row integer
@@ -187,12 +180,10 @@ function M.capture_context(selection)
   return { label = label, text = table.concat(parts, '\n') }
 end
 
--- Message framing -----------------------------------------------------------------------------
-
 ---@param question string
 ---@param context DecoherenceContext|nil
 local function frame(question, context)
-  local parts = { INSTRUCTIONS, '', 'Q: ' .. question }
+  local parts = { TAG, '', 'Q: ' .. question }
   if context then
     vim.list_extend(parts, { '', context.text })
   end
@@ -211,8 +202,6 @@ local function unframe(prompt)
   return vim.trim(question), where and display_path(where) or nil
 end
 
--- Window --------------------------------------------------------------------------------------
-
 local function ui_valid()
   return state.ui and vim.api.nvim_win_is_valid(state.ui.chat_win) and vim.api.nvim_win_is_valid(state.ui.input_win)
 end
@@ -224,6 +213,10 @@ local function render()
   local lines = {}
   local function add(text)
     vim.list_extend(lines, vim.split(text, '\n', { plain = true }))
+  end
+  if state.transcript_error then
+    add('**Transcript refresh failed; messages may be out of date:** ' .. state.transcript_error)
+    add ''
   end
   if #state.turns == 0 then
     add '_No messages yet. Ask about the code under your cursor._'
@@ -250,6 +243,8 @@ local function render()
       add('_' .. (turn.tool and ('· ' .. turn.tool) or 'thinking…') .. '_')
     elseif turn.status == 'interrupted' then
       add '_interrupted_'
+    elseif turn.status == 'failed' and not turn.error then
+      add '_failed; open Decoherence for details_'
     end
     if turn.error then
       add('**Error:** ' .. turn.error)
@@ -263,6 +258,42 @@ local function render()
   if vim.api.nvim_get_current_win() ~= state.ui.chat_win then
     vim.api.nvim_win_set_cursor(state.ui.chat_win, { #lines, 0 })
   end
+end
+
+local function refresh_transcript()
+  if not state.thread or state.job or state.transcript_request then
+    return
+  end
+  local request = {}
+  state.transcript_request = request
+  local thread_id = state.thread.id
+  call_json({ 'transcript', thread_id, '--limit', tostring(M.config.transcript_turns) }, function(turns, err)
+    if state.transcript_request ~= request then
+      return
+    end
+    state.transcript_request = nil
+    if not state.thread or state.thread.id ~= thread_id or state.job then
+      return
+    end
+    if err then
+      if state.transcript_error ~= err then
+        notify('Could not load the transcript: ' .. err, vim.log.levels.ERROR)
+        state.transcript_error = err
+        render()
+      end
+      return
+    end
+    local updated = {}
+    for _, t in ipairs(turns) do
+      table.insert(updated, { prompt = t.prompt, answer = t.answer, status = t.status })
+    end
+    local changed = state.transcript_error or not vim.deep_equal(state.turns, updated)
+    state.transcript_error = nil
+    state.turns = updated
+    if changed then
+      render()
+    end
+  end)
 end
 
 local function input_title()
@@ -279,6 +310,8 @@ function M.close()
   if not state.ui then
     return
   end
+  vim.fn.timer_stop(state.ui.refresh_timer)
+  state.transcript_request = nil
   for _, win in ipairs { state.ui.chat_win, state.ui.input_win } do
     if vim.api.nvim_win_is_valid(win) then
       vim.api.nvim_win_close(win, true)
@@ -310,7 +343,7 @@ end
 ---@param context DecoherenceContext|nil
 local function open_window(context)
   if ui_valid() then
-    state.ui.context = context or state.ui.context
+    state.ui.context = context
     vim.api.nvim_win_set_config(state.ui.input_win, { title = input_title(), title_pos = 'left' })
     vim.api.nvim_set_current_win(state.ui.input_win)
     vim.cmd 'startinsert!'
@@ -330,7 +363,7 @@ local function open_window(context)
       border = 'rounded',
       title = chat_title(),
       title_pos = 'center',
-      footer = ' i ask · ^c stop · y yank · q close ',
+      footer = ' i ask · F8 dictate · ^c stop · y yank · q close ',
       footer_pos = 'right',
     })
   )
@@ -342,17 +375,24 @@ local function open_window(context)
   vim.bo[input_buf].bufhidden = 'wipe'
   vim.bo[input_buf].filetype = 'markdown'
   no_completion(input_buf)
-  local input_win = vim.api.nvim_open_win(
-    input_buf,
-    true,
-    vim.tbl_extend('force', pos.input, { style = 'minimal', border = 'rounded', title_pos = 'left', title = ' ask ' })
-  )
+  local input_win =
+    vim.api.nvim_open_win(input_buf, true, vim.tbl_extend('force', pos.input, { style = 'minimal', border = 'rounded', title_pos = 'left', title = ' ask ' }))
   vim.wo[input_win].wrap = true
 
   state.ui = { chat_buf = chat_buf, chat_win = chat_win, input_buf = input_buf, input_win = input_win, context = context }
+  state.ui.refresh_timer = vim.fn.timer_start(M.config.refresh_interval, function()
+    if ui_valid() then
+      refresh_transcript()
+    end
+  end, { ['repeat'] = -1 })
   vim.api.nvim_win_set_config(input_win, { title = input_title(), title_pos = 'left' })
 
   local function submit()
+    local dictation = package.loaded['config.dictation']
+    if dictation and dictation.active() then
+      notify('Finish dictation with F8, or cancel it with F9', vim.log.levels.WARN)
+      return
+    end
     local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(input_buf, 0, -1, false), '\n'))
     if text == '' then
       return
@@ -398,29 +438,6 @@ local function open_window(context)
   vim.cmd 'startinsert'
 end
 
-local function refresh_transcript()
-  if not state.thread or state.job then
-    return
-  end
-  local thread_id = state.thread.id
-  call_json({ 'transcript', thread_id, '--limit', tostring(M.config.transcript_turns) }, function(turns, err)
-    if not state.thread or state.thread.id ~= thread_id or state.job then
-      return
-    end
-    if err then
-      notify('Could not load the transcript: ' .. err, vim.log.levels.ERROR)
-      return
-    end
-    state.turns = {}
-    for _, t in ipairs(turns) do
-      table.insert(state.turns, { prompt = t.prompt, answer = t.answer, status = t.status })
-    end
-    render()
-  end)
-end
-
--- Sending -------------------------------------------------------------------------------------
-
 ---@param turn DecoherenceTurn
 ---@param line table
 local function apply_line(turn, line)
@@ -453,6 +470,7 @@ function M.send(question)
     notify('Wait for the current reply, or press <C-c> to stop it', vim.log.levels.WARN)
     return
   end
+  state.transcript_request = nil
   local context = state.ui and state.ui.context
   if state.ui then
     state.ui.context = nil
@@ -504,7 +522,9 @@ function M.send(question)
         turn.status = obj.code == 0 and 'completed' or 'failed'
       end
       render()
-      if not ui_valid() then
+      if turn.error then
+        notify('Decoherence: ' .. turn.error, vim.log.levels.ERROR)
+      elseif not ui_valid() then
         notify 'Decoherence replied; <leader>hc to read it'
       end
     end)
@@ -513,6 +533,7 @@ function M.send(question)
     turn.error = tostring(job)
     turn.status = 'failed'
     render()
+    notify('Could not send to Decoherence: ' .. turn.error, vim.log.levels.ERROR)
     return
   end
   state.job = job
@@ -541,11 +562,11 @@ function M.yank_answer()
   notify 'Answer yanked'
 end
 
--- Thread choice -------------------------------------------------------------------------------
-
 ---@param thread DecoherenceThread
 local function use_thread(thread)
   local changed = not state.thread or state.thread.id ~= thread.id
+  state.transcript_request = nil
+  state.transcript_error = nil
   state.thread = thread
   save_thread(thread)
   if changed then
@@ -614,8 +635,6 @@ function M.pick_thread(on_pick)
   end)
 end
 
--- Entry points --------------------------------------------------------------------------------
-
 ---Open the chat with the code under the cursor (or the selection) attached.
 ---@param selection? { first: integer, last: integer }
 function M.ask(selection)
@@ -627,9 +646,7 @@ function M.ask(selection)
     return
   end
   open_window(context)
-  if #state.turns == 0 then
-    refresh_transcript()
-  end
+  refresh_transcript()
 end
 
 ---Open the chat without attaching context.
@@ -641,9 +658,7 @@ function M.chat()
     return
   end
   open_window(nil)
-  if #state.turns == 0 then
-    refresh_transcript()
-  end
+  refresh_transcript()
 end
 
 function M.ask_visual()
@@ -656,6 +671,15 @@ function M.ask_visual()
 end
 
 state.thread = load_thread()
+
+vim.api.nvim_create_autocmd('FocusGained', {
+  group = vim.api.nvim_create_augroup('DecoherenceDiscussion', { clear = true }),
+  callback = function()
+    if ui_valid() then
+      refresh_transcript()
+    end
+  end,
+})
 
 vim.api.nvim_create_user_command('Decoherence', function()
   M.chat()

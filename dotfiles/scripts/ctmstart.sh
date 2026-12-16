@@ -37,15 +37,21 @@ start_window askctm "cd ~/work/askctm && pnpm dev"
 # LiveKit voice stack (~/work/conversations): server on :7880, Twilio stream bridge on :8089, testground on :3001,
 # capture control API on :8790 (Rails sends capture commands to it).
 if [ -d ~/work/conversations ]; then
+  # The capture API and workers must read the same local capture and transcript store.
+  conversations_env='CONVERSATION_STORE=dynamodb DYNAMODB_TABLE=conversations-local DYNAMODB_ENDPOINT=http://127.0.0.1:8000 AWS_REGION=us-east-1'
+  if ! (cd ~/work/conversations && pnpm dev:dynamodb && pnpm setup:dynamodb:local); then
+    echo "Cannot start Conversations: local DynamoDB preparation failed" >&2
+    exit 1
+  fi
   start_window livekit "cd ~/work/conversations && pnpm dev:livekit"
-  start_window conversations-api "cd ~/work/conversations/apps/api && node_modules/.bin/tsx watch src/main.ts"
-  start_window livekit-transcribe "cd ~/work/conversations && pnpm dev:transcribe"
-  start_window livekit-elevenlabs "cd ~/work/conversations && pnpm dev:elevenlabs"
-  start_window livekit-operators "cd ~/work/conversations && pnpm dev:agent"
+  start_window conversations-api "cd ~/work/conversations && $conversations_env pnpm dev:api"
+  start_window livekit-transcribe "cd ~/work/conversations && $conversations_env pnpm dev:transcribe"
+  start_window livekit-elevenlabs "cd ~/work/conversations && $conversations_env pnpm dev:elevenlabs"
+  start_window livekit-operators "cd ~/work/conversations && $conversations_env pnpm dev:agent"
   start_window livekit-bridge "cd ~/work/conversations && pnpm dev:bridge"
   # Public wss endpoint Twilio streams to (peterbull-bridge.ngrok.app -> :8089); named tunnel in the ngrok config.
   start_window bridge-tunnel "ngrok start conversation-bridge"
-  start_window livekit-testground "cd ~/work/conversations && pnpm dev:testground"
+  start_window livekit-testground "cd ~/work/conversations && $conversations_env pnpm dev:testground"
 else
   echo "Skipping LiveKit services: ~/work/conversations is missing" >&2
 fi

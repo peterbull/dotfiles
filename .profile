@@ -12,3 +12,7 @@ export PATH="$PATH:$HOME/.rvm/bin"
 if [ -r "$HOME/.cargo/env" ]; then
     . "$HOME/.cargo/env"
 fi
+
+
+# Added by Antigravity CLI installer
+export PATH="/Users/peterbull/.local/bin:$PATH"

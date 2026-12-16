@@ -73,7 +73,7 @@ return {
 
       sources = {
         default = function()
-          local base = { 'lsp', 'path', 'snippets', 'lazydev' }
+          local base = { 'lsp', 'path', 'lazydev' }
           if is_dap_eval_buffer() then
             table.insert(base, 1, 'dap')
           end

@@ -10,11 +10,10 @@ local function repo_config(root)
 end
 
 ---@param root string
----@param name string
 ---@param config_file string
----@return boolean
-local function configured_file(root, name, config_file)
-  local has_inputs = false
+---@return string[]
+local function config_inputs(root, config_file)
+  local inputs = {}
   for _, line in ipairs(vim.fn.readfile(config_file)) do
     line = vim.trim(line)
     local input = line:match '^%-%-file=(.+)$' or line:match '^%-%-dir=(.+)$'
@@ -22,14 +21,74 @@ local function configured_file(root, name, config_file)
       input = line
     end
     if input then
-      has_inputs = true
-      local path = vim.fs.normalize(input:sub(1, 1) == '/' and input or root .. '/' .. input)
-      if name == path or vim.startswith(name, path .. '/') then
-        return true
-      end
+      inputs[#inputs + 1] = vim.fs.normalize(input:sub(1, 1) == '/' and input or root .. '/' .. input)
     end
   end
-  return not has_inputs
+  return inputs
+end
+
+---@param root string
+---@param name string
+---@param config_file string
+---@return boolean
+local function configured_file(root, name, config_file)
+  local inputs = config_inputs(root, config_file)
+  if #inputs == 0 then
+    return true
+  end
+  for _, path in ipairs(inputs) do
+    if name == path or vim.startswith(name, path .. '/') then
+      return true
+    end
+  end
+  return false
+end
+
+---@param root string?
+---@return boolean
+function M.is_scoped(root)
+  if not root then
+    return false
+  end
+
+  local config_file
+  if repo_config(root) then
+    config_file = root .. '/sorbet/config'
+  elseif capture_project(root) then
+    config_file = tools .. '/phonetrac.config'
+  else
+    return false
+  end
+
+  local inputs = config_inputs(root, config_file)
+  if #inputs == 0 then
+    return false
+  end
+
+  local normalized_root = vim.fs.normalize(root)
+  for _, path in ipairs(inputs) do
+    if path == normalized_root then
+      return false
+    end
+  end
+  return true
+end
+
+---@param env table<string, string>?
+---@param path string?
+---@return table<string, string>
+function M.clean_mise_env(env, path)
+  -- Mason prepends its bin dir to PATH; mise exec keeps existing tool dirs in place, so
+  -- bundle exec would otherwise resolve stale Mason Ruby wrappers ahead of mise's Ruby.
+  local mason_bin = vim.fs.normalize(vim.fn.stdpath 'data' .. '/mason/bin')
+  local current_path = path or (env and env.PATH) or vim.env.PATH or ''
+  local filtered = {}
+  for _, entry in ipairs(vim.split(current_path, ':', { plain = true })) do
+    if entry ~= '' and vim.fs.normalize(entry) ~= mason_bin then
+      filtered[#filtered + 1] = entry
+    end
+  end
+  return vim.tbl_extend('force', env or {}, { PATH = table.concat(filtered, ':') })
 end
 
 ---@param bufnr integer
@@ -80,7 +139,7 @@ function M.cmd(dispatchers, config)
       table.insert(command, '--disable-watchman')
     end
   end
-  return vim.lsp.rpc.start(command, dispatchers, { cwd = config.root_dir, env = config.cmd_env })
+  return vim.lsp.rpc.start(command, dispatchers, { cwd = config.root_dir, env = M.clean_mise_env(config.cmd_env) })
 end
 
 return M

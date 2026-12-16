@@ -149,6 +149,13 @@ vim.keymap.set('n', '<leader>hp', function()
   require('config.decoherence').pick_thread()
 end, { desc = 'Pick the Decoherence discussion thread' })
 
+local dictation = require 'config.dictation'
+vim.keymap.set({ 'n', 'i', 'c' }, '<F8>', dictation.toggle, { desc = 'Start or finish local dictation' })
+
+vim.keymap.set({ 'n', 'i', 'c' }, '<F9>', dictation.cancel, { desc = 'Cancel local dictation' })
+
+vim.keymap.set('n', '<leader>hd', dictation.toggle, { desc = 'Start or finish local dictation' })
+
 vim.keymap.set('v', ':s', ':s/\\%V', { desc = 'Substitute strictly inside visual selection' })
 
 -- Open the current HTML buffer in the system default app (i.e. the browser).
